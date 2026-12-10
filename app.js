@@ -1726,7 +1726,39 @@ async function captureAutoBackup(reason) {
   }
 }
 
-function exportSnapshot(snapshot) {
+function isAppleMobile() {
+  const ua = navigator.userAgent || "";
+  return (
+    /iPad|iPhone|iPod/.test(ua) ||
+    (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1)
+  );
+}
+
+/**
+ * On iPhone, a plain download link can silently fail inside a standalone PWA.
+ * Prefer the native share sheet (Save to Files / AirDrop / Mail) there, and
+ * fall back to a normal download everywhere else.
+ */
+async function saveBlob(blob, filename) {
+  if (isAppleMobile() && navigator.canShare && navigator.share) {
+    try {
+      const file = new File([blob], filename, {
+        type: blob.type || "application/octet-stream",
+      });
+      if (navigator.canShare({ files: [file] })) {
+        await navigator.share({ files: [file], title: filename });
+        return "shared";
+      }
+    } catch (error) {
+      if (error?.name === "AbortError") return "cancelled";
+      console.error("Share sheet failed, falling back to download", error);
+    }
+  }
+  downloadBlob(blob, filename);
+  return "downloaded";
+}
+
+async function exportSnapshot(snapshot) {
   if (!snapshot?.payload) {
     showToast("That backup could not be exported.", "error");
     return;
@@ -1735,11 +1767,11 @@ function exportSnapshot(snapshot) {
   const stamp = snapshot.createdAt
     ? snapshot.createdAt.slice(0, 19).replace(/[:T]/g, "-")
     : dateStamp();
-  downloadBlob(
+  const result = await saveBlob(
     new Blob([json], { type: "application/json;charset=utf-8" }),
     `china-trip-expenses-backup-${stamp}.json`
   );
-  showToast("Backup exported to Files");
+  if (result === "downloaded") showToast("Backup saved to Downloads");
 }
 
 function dateStamp() {
@@ -1758,13 +1790,13 @@ function downloadBlob(blob, filename) {
   setTimeout(() => URL.revokeObjectURL(url), 30_000);
 }
 
-function exportJsonBackup() {
+async function exportJsonBackup() {
   const json = JSON.stringify(backupPayload(), null, 2);
-  downloadBlob(
+  const result = await saveBlob(
     new Blob([json], { type: "application/json;charset=utf-8" }),
     `china-trip-expenses-backup-${dateStamp()}.json`
   );
-  showToast("JSON backup exported");
+  if (result === "downloaded") showToast("JSON backup saved to Downloads");
 }
 
 function validateCurrencyProfile(raw, label) {
@@ -2041,7 +2073,7 @@ function csvCell(value) {
   return `"${String(value ?? "").replace(/"/g, '""')}"`;
 }
 
-function exportCsvReport() {
+async function exportCsvReport() {
   const report = reportSnapshot();
   const primary = state.trip.primary;
   const secondary = state.trip.secondary;
@@ -2119,14 +2151,14 @@ function exportCsvReport() {
   );
 
   const csv = `\uFEFF${lines.join("\r\n")}\r\n`;
-  downloadBlob(
+  const result = await saveBlob(
     new Blob([csv], { type: "text/csv;charset=utf-8" }),
     `china-trip-expenses-${dateStamp()}.csv`
   );
-  showToast("CSV report exported");
+  if (result === "downloaded") showToast("CSV report saved to Downloads");
 }
 
-function exportPdfReport() {
+async function exportPdfReport() {
   const report = reportSnapshot();
   const blob = createReportPdf({
     expenses: report.sortedExpenses.map((expense) => ({
@@ -2142,8 +2174,11 @@ function exportPdfReport() {
     tripName: state.trip.name,
     currency: structuredClone(state.trip),
   });
-  downloadBlob(blob, `china-trip-expenses-report-${dateStamp()}.pdf`);
-  showToast("PDF report exported");
+  const result = await saveBlob(
+    blob,
+    `china-trip-expenses-report-${dateStamp()}.pdf`
+  );
+  if (result === "downloaded") showToast("PDF report saved to Downloads");
 }
 
 /* -------------------------------------------------------------------------- */
